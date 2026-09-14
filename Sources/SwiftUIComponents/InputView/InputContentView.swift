@@ -23,7 +23,21 @@ struct WeakWrapper<T: AnyObject> {
 public final class FieldState: ObservableObject {
     
     let id: UUID
-    weak var inputState: InputState?
+    weak var inputState: InputState? {
+        didSet {
+            if oldValue !== inputState {
+                inputState?.fields[id] = WeakWrapper(object: self)
+                
+                inputObserver = inputState?.$focused.sink { [weak self] _ in
+                    //if $0 == id {
+                        DispatchQueue.main.async {
+                            self?.objectWillChange.send()
+                        }
+                    //}
+                }
+            }
+        }
+    }
     
     @Published var validationResult = ValidationResult.valid
     @Published var shake = false
@@ -31,9 +45,8 @@ public final class FieldState: ObservableObject {
     
     private var inputObserver: AnyCancellable?
     
-    init(id: UUID, inputState: InputState, validate: @escaping ()->ValidationResult) {
+    init(id: UUID, validate: @escaping ()->ValidationResult) {
         self.id = id
-        self.inputState = inputState
         self.validate = { [weak self] in
             guard let wSelf = self else { return .valid }
             
@@ -46,16 +59,6 @@ public final class FieldState: ObservableObject {
                 }
             }
             return wSelf.validationResult
-        }
-        
-        inputState.fields[id] = WeakWrapper(object: self)
-        
-        inputObserver = inputState.$focused.sink { [weak self] _ in
-            //if $0 == id {
-                DispatchQueue.main.async {
-                    self?.objectWillChange.send()
-                }
-            //}
         }
     }
     
@@ -77,6 +80,8 @@ public final class FieldState: ObservableObject {
 }
 
 private struct InputFieldModifier<Value: Equatable, ErrorView: View>: ViewModifier {
+    
+    @Environment(\.inputState) private var inputState
     
     @StateObject var state: FieldState
     @Binding var value: Value
@@ -101,7 +106,11 @@ private struct InputFieldModifier<Value: Equatable, ErrorView: View>: ViewModifi
     }
     
     func body(content: Content) -> some View {
-        VStack {
+        if state.inputState == nil {
+            state.inputState = inputState
+        }
+        
+        return VStack {
             content
             if case .invalid(let string) = state.validationResult, string.count > 0 {
                 errorView(string)
@@ -168,38 +177,35 @@ public struct InputErrorView: View {
 
 public extension View {
     
-    func input(_ inputState: InputState,
-               id: UUID = UUID(),
+    func input(id: UUID = UUID(),
                errorView: @escaping (String)->AnyView = { InputErrorView(title: $0).asAny }) -> some View {
-        input(inputState, id: id, errorView: errorView, value: .init(get: { true }, set: { _ in }), validation: { _ in true })
+        input(id: id, errorView: errorView, value: .init(get: { true }, set: { _ in }), validation: { _ in true })
     }
     
-    func input<Value: Equatable>(_ inputState: InputState,
-                                 id: UUID = UUID(),
+    func input<Value: Equatable>(id: UUID = UUID(),
                                  errorUnderline: Bool = false,
                                  errorView: @escaping (String)->AnyView = { InputErrorView(title: $0).asAny },
                                  value: Binding<Value>,
                                  validation: @escaping (Value)->ValidationResult = { _ in .valid }) -> some View {
-        modifier(InputFieldModifier(state: .init(id: id, inputState: inputState, validate: { validation(value.wrappedValue) }),
+        modifier(InputFieldModifier(state: .init(id: id, validate: { validation(value.wrappedValue) }),
                                     errorUnderline: errorUnderline,
                                     errorView: errorView,
                                     value: value))
     }
     
-    func input<Value: Equatable>(_ inputState: InputState,
-                                 id: UUID = UUID(),
+    func input<Value: Equatable>(id: UUID = UUID(),
                                  errorUnderline: Bool = false,
                                  errorView: @escaping (String)->AnyView = { InputErrorView(title: $0).asAny },
                                  value: Binding<Value>,
                                  validation: @escaping (Value)->Bool) -> some View {
-        modifier(InputFieldModifier(state: .init(id: id, inputState: inputState, validate: { validation(value.wrappedValue) ? .valid : .invalid() }),
+        modifier(InputFieldModifier(state: .init(id: id, validate: { validation(value.wrappedValue) ? .valid : .invalid() }),
                                     errorUnderline: errorUnderline,
                                     errorView: errorView,
                                     value: value))
     }
     
-    func input(_ inputState: InputState) -> some View {
-        input(inputState, errorView: { _ in EmptyView().asAny }, value: .constant(true))
+    func input() -> some View {
+        input(errorView: { _ in EmptyView().asAny }, value: .constant(true))
     }
 }
 
@@ -241,6 +247,27 @@ private struct InputContentModifier: ViewModifier {
     }
 }
 
+private struct InputReference {
+    
+    private static let placeholder = InputState()
+    
+    weak var inputState: InputState?
+    
+    public func callAsFunction() -> InputState { inputState ?? Self.placeholder }
+}
+
+extension EnvironmentValues {
+    
+    private struct InputStateKey: EnvironmentKey {
+        static let defaultValue: InputReference = .init(inputState: nil)
+    }
+    
+    public var inputState: InputState {
+        get { self[InputStateKey.self]() }
+        set { self[InputStateKey.self] = .init(inputState: newValue) }
+    }
+}
+
 public struct InputContentView<Content: View>: View {
     
     @State private var state = InputState()
@@ -254,5 +281,6 @@ public struct InputContentView<Content: View>: View {
     public var body: some View {
         content(state)
             .modifier(InputContentModifier(state: state))
+            .environment(\.inputState, state)
     }
 }

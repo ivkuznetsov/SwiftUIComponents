@@ -8,11 +8,12 @@
 import Foundation
 import SwiftUI
 
-public struct OrientationKey: EnvironmentKey {
-    public static let defaultValue = OrientationAttributes(injected: false)
-}
-
 public extension EnvironmentValues {
+    
+    struct OrientationKey: EnvironmentKey {
+        public static let defaultValue = OrientationAttributes(injected: false)
+    }
+    
     var orientation: OrientationAttributes {
         get { self[OrientationKey.self] }
         set { self[OrientationKey.self] = newValue }
