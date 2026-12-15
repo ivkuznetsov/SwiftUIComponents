@@ -27,14 +27,6 @@ public final class FieldState: ObservableObject {
         didSet {
             if oldValue !== inputState {
                 inputState?.fields[id] = WeakWrapper(object: self)
-                
-                inputObserver = inputState?.$focused.sink { [weak self] _ in
-                    //if $0 == id {
-                        DispatchQueue.main.async {
-                            self?.objectWillChange.send()
-                        }
-                    //}
-                }
             }
         }
     }
@@ -42,8 +34,6 @@ public final class FieldState: ObservableObject {
     @Published var validationResult = ValidationResult.valid
     @Published var shake = false
     var validate: (()->ValidationResult)!
-    
-    private var inputObserver: AnyCancellable?
     
     init(id: UUID, validate: @escaping ()->ValidationResult) {
         self.id = id
@@ -82,10 +72,10 @@ public final class FieldState: ObservableObject {
 private struct InputFieldModifier<Value: Equatable, ErrorView: View>: ViewModifier {
     
     @Environment(\.inputState) private var inputState
+    @Environment(\.inputFocus) private var focus
     
     @StateObject var state: FieldState
     @Binding var value: Value
-    @FocusState var focus: Bool
     
     let errorView: (String)->ErrorView
     let errorUnderline: Bool
@@ -123,31 +113,7 @@ private struct InputFieldModifier<Value: Equatable, ErrorView: View>: ViewModifi
         }
         .id(state.id)
         .shaked(state.shake)
-        .focused($focus)
-        .onChange(of: state.inputState?.focused) {
-            if $0 == state.id {
-                if !focus {
-                    focus = true
-                }
-            } else {
-                if focus && $0 == nil {
-                    focus = false
-                }
-            }
-        }
-        .onChange(of: focus) {
-            if $0 {
-                if state.inputState?.focused != state.id {
-                    state.inputState?.focused = state.id
-                }
-            } else {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                    if state.inputState?.focused == state.id {
-                        state.inputState?.focused = nil
-                    }
-                }
-            }
-        }
+        .focused(focus, id: state.id)
         .background {
             GeometryReader { update(frame: $0.frame(in: .named(CoordinateSpace.inputView))) }
         }
@@ -236,10 +202,10 @@ private struct InputContentModifier: ViewModifier {
                 }.onDisappear {
                     state.isVisisble = false
                 }
+                .environment(\.inputFocus, $focus)
         }
-        .onChange(of: focus) { newValue in
-            print(newValue?.uuidString ?? "none")
-        }
+        .onChange(of: focus) { state.focused = $0 }
+        .onChange(of: state.focused) { focus = $0 }
         .background {
             GeometryReader { updateCloseArea($0) }
         }
@@ -265,6 +231,26 @@ extension EnvironmentValues {
     public var inputState: InputState {
         get { self[InputStateKey.self]() }
         set { self[InputStateKey.self] = .init(inputState: newValue) }
+    }
+    
+    private struct InputFocusKey: EnvironmentKey {
+        static let defaultValue: FocusState<UUID?>.Binding? = nil
+    }
+    
+    fileprivate var inputFocus: FocusState<UUID?>.Binding? {
+        get { self[InputFocusKey.self] }
+        set { self[InputFocusKey.self] = newValue }
+    }
+}
+
+private extension View {
+    
+    @ViewBuilder func focused(_ focus: FocusState<UUID?>.Binding?, id: UUID) -> some View {
+        if let focus {
+            focused(focus, equals: id)
+        } else {
+            self
+        }
     }
 }
 
